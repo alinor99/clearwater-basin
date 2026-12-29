@@ -1,4 +1,5 @@
-import type { GameState, InputState, TrashKind } from './types';
+import { RELIC_CATALOG } from './relics';
+import type { BoomNode, GameState, InputState, TrashKind } from './types';
 import {
   CLARITY_MILESTONES,
   OUTFALL_FILTER_COST,
@@ -24,8 +25,12 @@ export interface StepEvents {
   scoopedTrash: boolean;
   vacuumedOil: boolean;
   oilCleared: boolean;
+  boomContained: boolean;
   milestoneAwarded: string | null;
 }
+
+const MAX_BOOM_NODES = 28;
+const BOOM_NODE_SPACING = 18;
 
 function normalizeAngle(a: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -40,14 +45,44 @@ function addFloatingText(state: GameState, x: number, y: number, text: string, c
     y,
     text,
     color,
-    life: 1.35,
-    maxLife: 1.35,
+    life: 1.45,
+    maxLife: 1.45,
   });
 }
 
 export function setBannerMessage(state: GameState, message: string, duration = 5): void {
   state.lastEventMessage = message;
   state.lastEventTimer = duration;
+}
+
+/**
+ * Toggles the Boom Lasso deployment behind the boat.
+ */
+export function toggleBoomDeploy(state: GameState): boolean {
+  if (state.boat.boomDeploying) {
+    state.boat.boomDeploying = false;
+    state.boomTrail = [];
+    return false;
+  }
+  state.boat.boomDeploying = true;
+  state.boomTrail = [{ x: state.boat.x, y: state.boat.y }];
+  setBannerMessage(state, 'Boom Reel deployed! Circle an oil slick to corral it for 2.2× vacuum speed.', 5);
+  return true;
+}
+
+/**
+ * Computes total absolute angular sweep (radians) of a polyline around a point (px, py).
+ * Used to detect when the player's Boom Lasso has wrapped around an oil slick.
+ */
+function computeWindingSweep(nodes: BoomNode[], px: number, py: number): number {
+  if (nodes.length < 6) return 0;
+  let totalAngle = 0;
+  for (let i = 1; i < nodes.length; i++) {
+    const a1 = Math.atan2(nodes[i - 1].y - py, nodes[i - 1].x - px);
+    const a2 = Math.atan2(nodes[i].y - py, nodes[i].x - px);
+    totalAngle += normalizeAngle(a2 - a1);
+  }
+  return Math.abs(totalAngle);
 }
 
 /**
@@ -61,6 +96,7 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
     scoopedTrash: false,
     vacuumedOil: false,
     oilCleared: false,
+    boomContained: false,
     milestoneAwarded: null,
   };
 
@@ -71,8 +107,33 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
     }
   }
 
-  // Gentle wind drift oscillation
-  state.windAngle = 2.85 + Math.sin(state.time * 0.07) * 0.35;
+  // Dynamic wind direction & gentle gusts
+  state.windAngle = 2.85 + Math.sin(state.time * 0.065) * 0.55;
+  state.windStrength = 11 + Math.sin(state.time * 0.14) * 5;
+
+  // Ambient wind streak particles over the basin
+  if (state.windStreaks.length < 18 && Math.random() < 0.25) {
+    const wx = 220 + Math.random() * 1160;
+    const wy = 190 + Math.random() * 680;
+    if (isPointInWater(wx, wy, 20)) {
+      state.windStreaks.push({
+        x: wx,
+        y: wy,
+        length: 26 + Math.random() * 28,
+        life: 1.8 + Math.random() * 1.4,
+        maxLife: 3.2,
+      });
+    }
+  }
+  for (let i = state.windStreaks.length - 1; i >= 0; i--) {
+    const ws = state.windStreaks[i];
+    ws.x += Math.cos(state.windAngle) * state.windStrength * 3.2 * clampedDt;
+    ws.y += Math.sin(state.windAngle) * state.windStrength * 3.2 * clampedDt;
+    ws.life -= clampedDt;
+    if (ws.life <= 0) {
+      state.windStreaks.splice(i, 1);
+    }
+  }
 
   const boat = state.boat;
   const cargoRatio = state.cargo.maxWeight > 0 ? Math.min(1, state.cargo.weight / state.cargo.maxWeight) : 0;
@@ -158,6 +219,44 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
     }
   }
 
+  // Boom Lasso trail update & oil slick encirclement check
+  if (boat.boomDeploying) {
+    const sternX = boat.x - Math.cos(boat.angle) * 24;
+    const sternY = boat.y - Math.sin(boat.angle) * 24;
+    const last = state.boomTrail[state.boomTrail.length - 1];
+    if (!last || Math.hypot(sternX - last.x, sternY - last.y) >= BOOM_NODE_SPACING) {
+      state.boomTrail.push({ x: sternX, y: sternY });
+      if (state.boomTrail.length > MAX_BOOM_NODES) {
+        state.boomTrail.shift();
+      }
+    }
+
+    // Check if the boom trail has encircled any uncontained oil slick
+    if (state.boomTrail.length >= 7) {
+      let anyContained = false;
+      for (const slick of state.oilSlicks) {
+        if (slick.contained) continue;
+        const sweep = computeWindingSweep(state.boomTrail, slick.x, slick.y);
+        const avgDist =
+          state.boomTrail.reduce((acc, n) => acc + Math.hypot(n.x - slick.x, n.y - slick.y), 0) /
+          state.boomTrail.length;
+
+        if (sweep >= Math.PI * 1.32 && avgDist <= slick.radius + 115) {
+          slick.contained = true;
+          slick.radius = Math.max(20, slick.radius * 0.85);
+          addFloatingText(state, slick.x, slick.y - 16, 'Boom Contained! 2.2× Vacuum', '#f4b860');
+          anyContained = true;
+        }
+      }
+      if (anyContained) {
+        events.boomContained = true;
+        boat.boomDeploying = false;
+        state.boomTrail = [];
+        setBannerMessage(state, 'Oil slick corralled! Hold [SPACE] nearby to vacuum 2.2× faster.', 5);
+      }
+    }
+  }
+
   // Wake particles
   if (speed > 26 && Math.random() < 0.45) {
     const sternX = boat.x - Math.cos(boat.angle) * 24;
@@ -191,7 +290,10 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
     const solarTrickle = 0.55 + (state.upgrades.battery - 1) * 0.45;
     const motorDrain = Math.abs(throttle) * (1.85 + cargoRatio * 1.15);
     const vacuumDrain = boat.isVacuuming ? 2.4 : 0;
-    boat.battery = Math.max(0, Math.min(boat.maxBattery, boat.battery + (solarTrickle - motorDrain - vacuumDrain) * clampedDt));
+    boat.battery = Math.max(
+      0,
+      Math.min(boat.maxBattery, boat.battery + (solarTrickle - motorDrain - vacuumDrain) * clampedDt),
+    );
   }
 
   // Bow skimmer position
@@ -211,8 +313,8 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
     );
 
     if (!item.snagged) {
-      item.x += (windVx * 0.45 + item.vx) * clampedDt;
-      item.y += (windVy * 0.45 + item.vy) * clampedDt;
+      item.x += (windVx * 0.52 + item.vx) * clampedDt;
+      item.y += (windVy * 0.52 + item.vy) * clampedDt;
       item.vx *= Math.exp(-2 * clampedDt);
       item.vy *= Math.exp(-2 * clampedDt);
       const clamped = clampToWater(item.x, item.y, 26);
@@ -229,7 +331,6 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
         state.trash.splice(i, 1);
         events.scoopedTrash = true;
       } else if (distToBow < scoopRadius * 0.8) {
-        // Gently nudge away when cargo is full
         const nx = (item.x - bowX) / (distToBow || 1);
         const ny = (item.y - bowY) / (distToBow || 1);
         item.vx += nx * 35;
@@ -238,7 +339,7 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
     }
   }
 
-  // Oil slick spreading & Boom/Vacuum collection
+  // Oil slick spreading, gentle wind drift, & Boom/Vacuum collection
   boat.isVacuuming = false;
   boat.vacuumTargetId = null;
 
@@ -250,18 +351,27 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
     const slick = state.oilSlicks[i];
     slick.phase += clampedDt * 0.8;
 
-    // Slight slow spread if untouched
-    if (slick.radius < slick.initialRadius * 1.18) {
-      slick.radius += 0.22 * clampedDt;
+    // Uncontained slicks slowly expand and drift slightly with the wind
+    if (!slick.contained) {
+      if (slick.radius < slick.initialRadius * 1.2) {
+        slick.radius += 0.22 * clampedDt;
+      }
+      const nextX = slick.x + windVx * 0.1 * clampedDt;
+      const nextY = slick.y + windVy * 0.1 * clampedDt;
+      if (isPointInWater(nextX, nextY, slick.radius + 18)) {
+        slick.x = nextX;
+        slick.y = nextY;
+      }
     }
 
     const dist = Math.hypot(slick.x - boat.x, slick.y - boat.y);
-    const inRange = dist <= slick.radius + vacuumRadius * 0.65;
+    const inRange = dist <= slick.radius + vacuumRadius * 0.68;
 
     if (inRange && input.action && hasCargoSpace && boat.battery > 1) {
       boat.isVacuuming = true;
       boat.vacuumTargetId = slick.id;
-      const pulled = Math.min(slick.oilUnits, vacuumRate * clampedDt);
+      const effectiveRate = slick.contained ? vacuumRate * 2.2 : vacuumRate;
+      const pulled = Math.min(slick.oilUnits, effectiveRate * clampedDt);
       const roomLeft = state.cargo.maxWeight - state.cargo.weight;
       const actualPulled = Math.min(pulled, roomLeft);
 
@@ -269,12 +379,21 @@ export function stepSimulation(state: GameState, input: InputState, dt: number):
         slick.oilUnits -= actualPulled;
         slick.radius = Math.max(12, slick.radius - actualPulled * 1.65);
         state.cargo.oil += actualPulled;
+        if (slick.contained) {
+          state.cargo.containedOil += actualPulled;
+        }
         state.cargo.weight = Math.min(state.cargo.maxWeight, state.cargo.weight + actualPulled);
         events.vacuumedOil = true;
       }
 
       if (slick.oilUnits <= 0.4) {
-        addFloatingText(state, slick.x, slick.y, 'Oil Slick Cleared!', '#7ce0c3');
+        addFloatingText(
+          state,
+          slick.x,
+          slick.y,
+          slick.contained ? 'Contained Slick Cleared! (+35%)' : 'Oil Slick Cleared!',
+          '#7ce0c3',
+        );
         state.oilSlicks.splice(i, 1);
         events.oilCleared = true;
       }
@@ -346,19 +465,45 @@ export interface OffloadReceipt {
   metalCredits: number;
   debrisCredits: number;
   oilCredits: number;
+  containmentBonus: number;
+  sortBonusCredits: number;
+  relicBonusCredits: number;
+  rescuedRelicName: string | null;
   totalCredits: number;
   weightCleared: number;
 }
 
 /**
  * Unloads all collected cargo at the Recycling Dock and awards Eco-Credits.
+ * Supports optional Sorting Belt bonus multiplier (1.0 .. 1.5) and rescued Found Relic.
  */
-export function offloadCargoAtDock(state: GameState): OffloadReceipt {
+export function offloadCargoAtDock(
+  state: GameState,
+  sortBonusMultiplier = 1,
+  rescuedRelicId?: string | null,
+): OffloadReceipt {
   const plasticCredits = state.cargo.plastic * 8;
   const metalCredits = state.cargo.metal * 13;
   const debrisCredits = state.cargo.debris * 15;
   const oilCredits = Math.round(state.cargo.oil * 2.2);
-  const totalCredits = plasticCredits + metalCredits + debrisCredits + oilCredits;
+  const containmentBonus = Math.round(state.cargo.containedOil * 0.77);
+
+  const baseSubtotal = plasticCredits + metalCredits + debrisCredits + oilCredits + containmentBonus;
+  const clampedMult = Math.max(1, Math.min(1.5, sortBonusMultiplier));
+  const sortBonusCredits = Math.round(baseSubtotal * (clampedMult - 1));
+
+  let relicBonusCredits = 0;
+  let rescuedRelicName: string | null = null;
+  if (rescuedRelicId && !state.relics.includes(rescuedRelicId)) {
+    const relic = RELIC_CATALOG.find((r) => r.id === rescuedRelicId);
+    if (relic) {
+      state.relics.push(relic.id);
+      relicBonusCredits = relic.bonusCredits;
+      rescuedRelicName = relic.name;
+    }
+  }
+
+  const totalCredits = baseSubtotal + sortBonusCredits + relicBonusCredits;
   const weightCleared = Math.round(state.cargo.weight);
 
   state.credits += totalCredits;
@@ -367,8 +512,11 @@ export function offloadCargoAtDock(state: GameState): OffloadReceipt {
   state.cargo.metal = 0;
   state.cargo.debris = 0;
   state.cargo.oil = 0;
+  state.cargo.containedOil = 0;
   state.cargo.weight = 0;
   state.boat.battery = state.boat.maxBattery;
+  state.boat.boomDeploying = false;
+  state.boomTrail = [];
 
   if (totalCredits > 0) {
     addFloatingText(state, DOCK_ZONE.x, DOCK_ZONE.y - 30, `+${totalCredits}₵ Recycled!`, '#f4b860');
@@ -379,6 +527,10 @@ export function offloadCargoAtDock(state: GameState): OffloadReceipt {
     metalCredits,
     debrisCredits,
     oilCredits,
+    containmentBonus,
+    sortBonusCredits,
+    relicBonusCredits,
+    rescuedRelicName,
     totalCredits,
     weightCleared,
   };
@@ -395,7 +547,6 @@ export function purchaseUpgrade(state: GameState, key: UpgradeKey): boolean {
   state.credits -= cost;
   state.upgrades[key] = current + 1;
 
-  // Apply updated capacities immediately
   state.cargo.maxWeight = getMaxCargoWeight(state.upgrades.cargo);
   state.boat.maxBattery = getMaxBattery(state.upgrades.battery);
   state.boat.battery = state.boat.maxBattery;

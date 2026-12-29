@@ -248,8 +248,29 @@ function drawOilSlick(ctx: CanvasRenderingContext2D, slick: OilSlick, time: numb
     ctx.stroke();
   });
 
-  // Containment boom dashed ring when actively vacuuming
-  if (isTarget) {
+  // Latched containment collar if corralled by Boom Lasso, or active vacuum dashed ring
+  if (slick.contained) {
+    ctx.strokeStyle = '#e8b86b';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, slick.radius + 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Floating amber collar buoys
+    const buoyCount = Math.max(8, Math.round(slick.radius / 7));
+    for (let i = 0; i < buoyCount; i++) {
+      const a = (i / buoyCount) * Math.PI * 2 + time * 0.25;
+      const bx = Math.cos(a) * (slick.radius + 6);
+      const by = Math.sin(a) * (slick.radius + 6);
+      ctx.fillStyle = i % 2 === 0 ? '#f4b860' : '#5ec7b5';
+      ctx.strokeStyle = '#1b2626';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (isTarget) {
     ctx.strokeStyle = '#f4b860';
     ctx.lineWidth = 3;
     ctx.setLineDash([8, 6]);
@@ -702,6 +723,74 @@ function drawBoat(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.restore();
 }
 
+function drawBoomTrail(ctx: CanvasRenderingContext2D, state: GameState): void {
+  if (!state.boat.boomDeploying || state.boomTrail.length === 0) return;
+
+  const nodes = state.boomTrail;
+  const sternX = state.boat.x - Math.cos(state.boat.angle) * 24;
+  const sternY = state.boat.y - Math.sin(state.boat.angle) * 24;
+
+  ctx.save();
+  // Floating containment cable
+  ctx.strokeStyle = 'rgba(244, 184, 96, 0.88)';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(nodes[0].x, nodes[0].y);
+  for (let i = 1; i < nodes.length; i++) {
+    ctx.lineTo(nodes[i].x, nodes[i].y);
+  }
+  ctx.lineTo(sternX, sternY);
+  ctx.stroke();
+
+  // Subtle dashed closing guide line back to first buoy
+  if (nodes.length >= 5) {
+    ctx.strokeStyle = 'rgba(124, 224, 195, 0.42)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(sternX, sternY);
+    ctx.lineTo(nodes[0].x, nodes[0].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Individual floating amber-and-slate buoys
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    ctx.fillStyle = i === 0 ? '#7ce0c3' : '#f4b860';
+    ctx.strokeStyle = '#1b2626';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, i === 0 ? 5.2 : 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawWindStreaks(ctx: CanvasRenderingContext2D, state: GameState): void {
+  if (state.windStreaks.length === 0) return;
+  const cos = Math.cos(state.windAngle);
+  const sin = Math.sin(state.windAngle);
+
+  ctx.save();
+  ctx.lineWidth = 1.4;
+  ctx.lineCap = 'round';
+  for (const ws of state.windStreaks) {
+    const progress = ws.life / ws.maxLife;
+    const alpha = Math.sin(progress * Math.PI) * 0.28;
+    if (alpha <= 0.01) continue;
+    ctx.strokeStyle = `rgba(218, 236, 232, ${alpha})`;
+    ctx.beginPath();
+    ctx.moveTo(ws.x, ws.y);
+    ctx.lineTo(ws.x + cos * ws.length, ws.y + sin * ws.length);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function renderGameFrame(
   ctx: CanvasRenderingContext2D,
   state: GameState,
@@ -741,7 +830,9 @@ export function renderGameFrame(
   drawEnvironmentProps(ctx, state);
   drawDockAndBoathouse(ctx, state);
   drawOutfall(ctx, state);
+  drawBoomTrail(ctx, state);
   drawBoat(ctx, state);
+  drawWindStreaks(ctx, state);
 
   // Floating feedback text
   ctx.font = '600 14px Inter, sans-serif';

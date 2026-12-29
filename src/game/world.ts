@@ -165,11 +165,11 @@ export function createInitialGameState(): GameState {
   }
 
   const oilSlicks: OilSlick[] = [
-    { id: nextId++, x: 1215, y: 495, radius: 84, initialRadius: 84, oilUnits: 42, phase: 0.2 },
-    { id: nextId++, x: 1090, y: 635, radius: 70, initialRadius: 70, oilUnits: 34, phase: 1.5 },
-    { id: nextId++, x: 960, y: 410, radius: 62, initialRadius: 62, oilUnits: 28, phase: 2.8 },
-    { id: nextId++, x: 830, y: 680, radius: 56, initialRadius: 56, oilUnits: 24, phase: 4.1 },
-    { id: nextId++, x: 675, y: 495, radius: 48, initialRadius: 48, oilUnits: 20, phase: 5.2 },
+    { id: nextId++, x: 1215, y: 495, radius: 84, initialRadius: 84, oilUnits: 42, phase: 0.2, contained: false },
+    { id: nextId++, x: 1090, y: 635, radius: 70, initialRadius: 70, oilUnits: 34, phase: 1.5, contained: false },
+    { id: nextId++, x: 960, y: 410, radius: 62, initialRadius: 62, oilUnits: 28, phase: 2.8, contained: false },
+    { id: nextId++, x: 830, y: 680, radius: 56, initialRadius: 56, oilUnits: 24, phase: 4.1, contained: false },
+    { id: nextId++, x: 675, y: 495, radius: 48, initialRadius: 48, oilUnits: 20, phase: 5.2, contained: false },
   ];
 
   const fish: FishEntity[] = [];
@@ -205,6 +205,7 @@ export function createInitialGameState(): GameState {
       isSkimming: false,
       isVacuuming: false,
       vacuumTargetId: null,
+      boomDeploying: false,
       inReeds: false,
       nearDock: true,
       nearOutfall: false,
@@ -214,6 +215,7 @@ export function createInitialGameState(): GameState {
       metal: 0,
       debris: 0,
       oil: 0,
+      containedOil: 0,
       weight: 0,
       maxWeight: getMaxCargoWeight(upgrades.cargo),
     },
@@ -223,7 +225,10 @@ export function createInitialGameState(): GameState {
     outfallFiltered: false,
     outfallSpawnTimer: 18,
     windAngle: 2.85, // gentle easterly breeze blowing from outfall toward reeds
-    windStrength: 10,
+    windStrength: 12,
+    boomTrail: [],
+    windStreaks: [],
+    relics: [],
     trash,
     oilSlicks,
     reeds,

@@ -132,4 +132,46 @@ describe('Clearwater Basin simulation', () => {
     expect(state.outfallFiltered).toBe(true);
     expect(state.clarity).toBeGreaterThan(beforeClarity);
   });
+
+  it('corrals an oil slick when the Boom Lasso wraps around it and boosts vacuum speed', () => {
+    const state = createInitialGameState();
+    const slick = state.oilSlicks[0];
+    slick.x = 800;
+    slick.y = 520;
+    slick.radius = 52;
+    slick.oilUnits = 30;
+    state.oilSlicks = [slick];
+
+    // Deploy boom trail forming a 270-degree ring around the slick
+    state.boat.boomDeploying = true;
+    state.boomTrail = Array.from({ length: 12 }, (_, idx) => {
+      const angle = (idx / 11) * Math.PI * 1.65;
+      return {
+        x: slick.x + Math.cos(angle) * 75,
+        y: slick.y + Math.sin(angle) * 75,
+      };
+    });
+    state.boat.x = slick.x + 75;
+    state.boat.y = slick.y;
+
+    const ev = stepSimulation(state, IDLE_INPUT, 1 / 60);
+    expect(ev.boomContained).toBe(true);
+    expect(slick.contained).toBe(true);
+    expect(state.boat.boomDeploying).toBe(false);
+  });
+
+  it('applies Sorting Belt bonus multiplier and awards Found Relic credits on offload', () => {
+    const state = createInitialGameState();
+    state.cargo.plastic = 5; // 40 base
+    state.cargo.metal = 4; // 52 base
+    state.cargo.weight = 66;
+    state.credits = 0;
+
+    const receipt = offloadCargoAtDock(state, 1.5, 'brass-compass');
+    expect(receipt.sortBonusCredits).toBe(46);
+    expect(receipt.relicBonusCredits).toBe(35);
+    expect(receipt.rescuedRelicName).toBe('Brass Pocket Compass');
+    expect(state.relics).toContain('brass-compass');
+    expect(state.credits).toBe(40 + 52 + 46 + 35);
+  });
 });

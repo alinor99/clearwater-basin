@@ -7,10 +7,11 @@ import {
   purchaseOutfallFilter,
   purchaseUpgrade,
   stepSimulation,
+  toggleBoomDeploy,
   type OffloadReceipt,
 } from './game/simulation';
 import type { GameState, InputState } from './game/types';
-import type { UpgradeKey } from './game/upgrades';
+import { getBaseSpeed, type UpgradeKey } from './game/upgrades';
 import { createInitialGameState } from './game/world';
 import { renderGameFrame, screenToWorld, updateCamera, type CameraState } from './render/renderer';
 import { DockShop } from './ui/DockShop';
@@ -48,6 +49,7 @@ export function App() {
       boat: { ...s.boat },
       cargo: { ...s.cargo },
       upgrades: { ...s.upgrades },
+      relics: [...s.relics],
       trash: s.trash,
       oilSlicks: s.oilSlicks,
     });
@@ -56,11 +58,32 @@ export function App() {
   const handleOpenDock = useCallback(() => {
     const s = stateRef.current;
     if (!s.boat.nearDock) return;
-    const receipt = offloadCargoAtDock(s);
-    setLastReceipt(receipt);
+    s.boat.battery = s.boat.maxBattery;
+    s.boat.boomDeploying = false;
+    s.boomTrail = [];
+    if (s.cargo.weight <= 0.4) {
+      setLastReceipt(null);
+    }
     soundEngine.playDockChime();
-    saveGameState(s);
     setShopOpen(true);
+    syncHud();
+  }, [syncHud]);
+
+  const handleCompleteOffload = useCallback(
+    (bonusMultiplier: number, rescuedRelicId: string | null) => {
+      const s = stateRef.current;
+      const receipt = offloadCargoAtDock(s, bonusMultiplier, rescuedRelicId);
+      setLastReceipt(receipt);
+      soundEngine.playDockChime();
+      saveGameState(s);
+      syncHud();
+    },
+    [syncHud],
+  );
+
+  const handleToggleBoom = useCallback(() => {
+    const s = stateRef.current;
+    toggleBoomDeploy(s);
     syncHud();
   }, [syncHud]);
 
@@ -121,7 +144,10 @@ export function App() {
         e.preventDefault();
         inputRef.current.action = true;
       }
-      if (key === 'e') {
+      if (key === 'b' && !e.repeat) {
+        handleToggleBoom();
+      }
+      if (key === 'e' && !e.repeat) {
         const s = stateRef.current;
         if (s.boat.nearDock) {
           handleOpenDock();
@@ -157,7 +183,7 @@ export function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [handleInstallFilter, handleOpenDock]);
+  }, [handleInstallFilter, handleOpenDock, handleToggleBoom]);
 
   // Main 60fps simulation & render loop
   useEffect(() => {
@@ -191,8 +217,15 @@ export function App() {
         const events = stepSimulation(s, inputRef.current, dt);
         if (events.scoopedTrash) soundEngine.playScoop();
         if (events.vacuumedOil) soundEngine.playVacuumPulse();
+        if (events.boomContained) soundEngine.playBoomSnap();
         if (events.oilCleared) soundEngine.playOilCleared();
         if (events.milestoneAwarded) soundEngine.playDockChime();
+
+        const speed = Math.hypot(s.boat.vx, s.boat.vy);
+        const speedRatio = speed / getBaseSpeed(s.upgrades.motor);
+        soundEngine.updateAmbience(speedRatio, s.clarity, dt);
+      } else {
+        soundEngine.updateAmbience(0, s.clarity, dt);
       }
 
       const viewW = canvas.clientWidth;
@@ -272,6 +305,7 @@ export function App() {
         state={hudState}
         muted={muted}
         onToggleMute={handleToggleMute}
+        onToggleBoom={handleToggleBoom}
         onOpenDock={handleOpenDock}
         onInstallFilter={handleInstallFilter}
         onReset={handleReset}
@@ -282,6 +316,7 @@ export function App() {
         state={hudState}
         lastReceipt={lastReceipt}
         onClose={() => setShopOpen(false)}
+        onCompleteOffload={handleCompleteOffload}
         onBuyUpgrade={handleBuyUpgrade}
         onBuyOutfallFilter={handleBuyOutfallFilter}
       />

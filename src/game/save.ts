@@ -11,6 +11,7 @@ export function saveGameState(state: GameState): void {
       outfallFiltered: state.outfallFiltered,
       upgrades: state.upgrades,
       claimedMilestones: state.claimedMilestones,
+      relics: state.relics,
       cargo: state.cargo,
       trash: state.trash,
       oilSlicks: state.oilSlicks,
@@ -42,9 +43,12 @@ export function loadSavedState(baseState: GameState): GameState {
       outfallFiltered: Boolean(parsed.outfallFiltered),
       upgrades: { ...baseState.upgrades, ...parsed.upgrades },
       claimedMilestones: Array.isArray(parsed.claimedMilestones) ? parsed.claimedMilestones : [],
+      relics: Array.isArray(parsed.relics) ? parsed.relics : [],
       cargo: { ...baseState.cargo, ...parsed.cargo },
       trash: Array.isArray(parsed.trash) ? parsed.trash : baseState.trash,
-      oilSlicks: Array.isArray(parsed.oilSlicks) ? parsed.oilSlicks : baseState.oilSlicks,
+      oilSlicks: Array.isArray(parsed.oilSlicks)
+        ? parsed.oilSlicks.map((s: Record<string, unknown>) => ({ ...s, contained: Boolean(s.contained) }))
+        : baseState.oilSlicks,
       boat: {
         ...baseState.boat,
         x: typeof parsed.boat?.x === 'number' ? parsed.boat.x : baseState.boat.x,

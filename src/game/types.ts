@@ -26,6 +26,20 @@ export interface OilSlick {
   initialRadius: number;
   oilUnits: number;
   phase: number;
+  contained: boolean;
+}
+
+export interface BoomNode {
+  x: number;
+  y: number;
+}
+
+export interface WindStreak {
+  x: number;
+  y: number;
+  length: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface ReedPatch {
@@ -85,6 +99,7 @@ export interface CargoHold {
   metal: number;
   debris: number;
   oil: number;
+  containedOil: number;
   weight: number;
   maxWeight: number;
 }
@@ -110,6 +125,7 @@ export interface BoatState {
   isSkimming: boolean;
   isVacuuming: boolean;
   vacuumTargetId: number | null;
+  boomDeploying: boolean;
   inReeds: boolean;
   nearDock: boolean;
   nearOutfall: boolean;
@@ -137,6 +153,9 @@ export interface GameState {
   outfallSpawnTimer: number;
   windAngle: number;
   windStrength: number;
+  boomTrail: BoomNode[];
+  windStreaks: WindStreak[];
+  relics: string[];
   trash: TrashItem[];
   oilSlicks: OilSlick[];
   reeds: ReedPatch[];
